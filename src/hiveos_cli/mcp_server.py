@@ -10,10 +10,10 @@ import sys
 
 from .client import HiveClient
 from .config import load_config
-from .errors import HiveError, NotImplementedPhase
+from .errors import HiveError
 
 PROTOCOL = "2024-11-05"
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 _S = {"type": "string"}
 _J = {"type": "string", "description": "JSON-encoded object payload"}
 
@@ -56,12 +56,12 @@ _TOOLS = [
     ("hive_schedule_create", "Create a schedule (spec write).", {"farm_id": "farm id"}, "write", "payload_json"),
     ("hive_schedule_update", "Update a schedule (spec write).", {"farm_id": "farm id", "schedule_id": "schedule id"}, "write", "payload_json"),
     ("hive_schedule_delete", "Delete a schedule (spec write). Destructive.", {"farm_id": "farm id", "schedule_id": "schedule id"}, "write", None),
-    ("hive_ssh_key_status", "SSH key inventory/status per rig (phase 3).", {}, "planned", None),
-    ("hive_ssh_exec", "SSH exec on a rig (phase 3).", {"rig": "rig name", "cmd": "shell command"}, "planned", None),
-    ("hive_ssh_add_key", "Add an SSH key to a rig (phase 3).", {"rig": "rig name", "key_name": "key name"}, "planned", None),
+    ("hive_ssh_key_status", "SSH key inventory/status per rig (fingerprint + TCP reachability).", {"rig": "rig name (optional)"}, "read", None),
+    ("hive_ssh_exec", "SSH exec on a rig (direct, jump host, or Hive exec fallback).", {"rig": "rig name", "cmd": "shell command"}, "write", None),
+    ("hive_ssh_add_key", "Add an SSH key to a rig's authorized_keys via Hive exec. Destructive.", {"rig": "rig name", "key_name": "key name"}, "write", None),
 ]
 DESTRUCTIVE = {"hive_fs_update", "hive_fs_delete", "hive_wallet_delete", "hive_oc_delete",
-               "hive_tag_delete", "hive_schedule_delete"}
+               "hive_tag_delete", "hive_schedule_delete", "hive_ssh_add_key"}
 
 
 def tool_defs():
@@ -135,7 +135,15 @@ def call_tool(name, args, client=None):
         "hive_schedule_delete": lambda: client.schedule_delete(f, args["schedule_id"], dry_run=dry),
     }
     if name in ("hive_ssh_key_status", "hive_ssh_exec", "hive_ssh_add_key"):
-        raise NotImplementedPhase("ssh layer is designed (DESIGN.md §6) and built in phase 3")
+        from . import ssh_layer
+        rigs = ssh_layer.load_rigs()
+        if name == "hive_ssh_key_status":
+            return ssh_layer.key_status(client.config, rigs, rig_name=args.get("rig") or None)
+        if name == "hive_ssh_exec":
+            return ssh_layer.ssh_exec(client.config, rigs, args["rig"], args.get("cmd", ""),
+                                      dry_run=dry, client=client)
+        return ssh_layer.add_key(client.config, rigs, args["rig"], args["key_name"], client,
+                                  dry_run=dry, confirm=args.get("confirm", False))
     if name not in table:
         raise HiveError("unknown tool %s" % name)
     return table[name]()

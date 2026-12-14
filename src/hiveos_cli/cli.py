@@ -25,9 +25,38 @@ def _crud(sub, name, actions, extra_id=None):
     return sp
 
 
+def _humanize(obj, indent=0):
+    pad = "  " * indent
+    if isinstance(obj, dict):
+        if not obj:
+            return pad + "{}"
+        lines = []
+        for key, value in obj.items():
+            if isinstance(value, (dict, list)):
+                lines.append("%s%s:" % (pad, key))
+                lines.append(_humanize(value, indent + 1))
+            else:
+                lines.append("%s%s: %s" % (pad, key, "" if value is None else value))
+        return "\n".join(lines)
+    if isinstance(obj, list):
+        if not obj:
+            return pad + "[]"
+        lines = []
+        for item in obj:
+            if isinstance(item, (dict, list)):
+                lines.append("%s- %s" % (pad, _humanize(item, indent + 1).lstrip()))
+            else:
+                lines.append("%s- %s" % (pad, item))
+        return "\n".join(lines)
+    return "%s%s" % (pad, "" if obj is None else obj)
+
+
 def build_parser():
     p = argparse.ArgumentParser(prog="hive", description="Hive OS CLI (API v2)")
     p.add_argument("--config", default=None)
+    p.add_argument("--json", action="store_true", help="JSON output (the default)")
+    p.add_argument("--human", action="store_true", help="compact readable output instead of JSON")
+    p.add_argument("--rigs", default=None, help="rigs.toml path (ssh group; default $HIVE_RIGS or ~/.config/hiveos-cli/rigs.toml)")
     p.add_argument("--dry-run", action="store_true", help="print the request, send nothing (writes)")
     p.add_argument("--confirm", action="store_true", help="required for destructive writes")
     sub = p.add_subparsers(dest="group")
@@ -47,6 +76,12 @@ def build_parser():
     _crud(sub, "tags", ["list", "create", "update", "delete"], "tag_id")
     _crud(sub, "schedules", ["list", "get", "create", "update", "delete"], "schedule_id")
     summ = sub.add_parser("summary"); summ.add_argument("--farm", dest="farm", nargs="?")
+    ssh = sub.add_parser("ssh")
+    ssh_sub = ssh.add_subparsers(dest="ssh_action")
+    st = ssh_sub.add_parser("status"); st.add_argument("--rig", dest="rig", default=None)
+    ex = ssh_sub.add_parser("exec"); ex.add_argument("rig"); ex.add_argument("cmd", nargs=argparse.REMAINDER)
+    ak = ssh_sub.add_parser("add-key"); ak.add_argument("rig"); ak.add_argument("key_name")
+    rk = ssh_sub.add_parser("remove-key"); rk.add_argument("rig"); rk.add_argument("key_name")
     return p
 
 
@@ -104,7 +139,23 @@ def dispatch(client, args):
         return _dispatch_crud(client, args)
     if g == "summary":
         return client.summary()
-    raise HiveError("usage: hive <doctor|account|farms|workers|fs|wallets|oc|tags|schedules|summary> ...")
+    if g == "ssh":
+        from . import ssh_layer
+        rigs = ssh_layer.load_rigs(getattr(args, "rigs", None))
+        sa = getattr(args, "ssh_action", None)
+        if sa == "status":
+            return ssh_layer.key_status(client.config, rigs, rig_name=getattr(args, "rig", None))
+        if sa == "exec":
+            return ssh_layer.ssh_exec(client.config, rigs, args.rig,
+                                      " ".join(args.cmd or []), dry_run=dry, client=client)
+        if sa == "add-key":
+            return ssh_layer.add_key(client.config, rigs, args.rig, args.key_name, client,
+                                     dry_run=dry, confirm=args.confirm)
+        if sa == "remove-key":
+            return ssh_layer.remove_key(client.config, rigs, args.rig, args.key_name, client,
+                                        dry_run=dry, confirm=args.confirm)
+        raise HiveError("usage: hive ssh <status|exec|add-key|remove-key> ...")
+    raise HiveError("usage: hive <doctor|account|farms|workers|fs|wallets|oc|tags|schedules|summary|ssh> ...")
 
 
 def _dispatch_crud(client, args):
@@ -147,7 +198,11 @@ def main(argv=None):
         out = dispatch(HiveClient(load_config(args.config)), args)
     except HiveError as exc:
         print(str(exc), file=sys.stderr); return exc.exit_code
-    print(json.dumps(out, indent=2)); return 0
+    if getattr(args, "human", False) and not getattr(args, "json", False):
+        print(_humanize(out))
+    else:
+        print(json.dumps(out, indent=2))
+    return 0
 
 
 if __name__ == "__main__":

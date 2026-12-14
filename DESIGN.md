@@ -1,7 +1,7 @@
 # hiveos-cli-mcp — Design (Phase 1)
 
 Status: phase-1 design + scaffold. No live Hive account changes are made by
-this phase. Endpoints marked **verified** were exercised by Duckets' existing
+this phase. Endpoints marked **verified** were exercised by the author's existing
 private Hive connector (2026-12-13); endpoints marked **spec** come from the
 public Hive OS API v2 surface / connector notes and must be re-verified
 against a live read in phase 2 before any write path is enabled.
@@ -96,7 +96,9 @@ Writes (each takes `dry_run: bool = true` and, for destructive ops,
 Scaffold implements the read set + `hive_worker_exec` end-to-end against the
 client; remaining write tools are registered with schemas and return a
 curated `not_implemented_phase` error until their phase lands — an agent can
-discover the full surface from `tools/list` on day one.
+discover the full surface from `tools/list` on day one. The ssh tools
+(`hive_ssh_key_status`, `hive_ssh_exec`, `hive_ssh_add_key`) are implemented
+in phase 3 (§6); `hive_ssh_add_key` is destructive (confirm required).
 
 ## 5. Config / auth / safety model
 
@@ -123,7 +125,7 @@ discover the full surface from `tools/list` on day one.
   payload secrets like wallet private data) to the audit log
   (`~/.local/state/hiveos-cli/audit.log`, 0o600 dir).
 
-## 6. SSH layer (design now, build in phase 3)
+## 6. SSH layer (built in phase 3)
 
 Goal: reach a rig's shell by the best available transport, in order:
 (1) direct SSH when on the rig's LAN or tailnet, (2) SSH via a jump host on

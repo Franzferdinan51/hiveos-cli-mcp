@@ -2,6 +2,12 @@
 # Copy to ~/.config/hiveos-cli/rigs.toml, chmod 600, replace placeholders.
 # NEVER commit a filled-in copy: no live IPs/hostnames in this repo.
 
+# Key inventory: value is a path to a public key file (.pub) OR a literal
+# public key line, e.g. operator-mac = "ssh-ed25519 AAAA... comment".
+[keys]
+operator-mac = "/home/you/.ssh/id_ed25519.pub"
+operator-vm = "/home/you/.ssh/id_ed25519_vm.pub"
+
 [[rigs]]
 name = "rig-alpha"
 farm_id = "0"

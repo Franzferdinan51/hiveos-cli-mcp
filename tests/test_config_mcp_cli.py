@@ -54,11 +54,18 @@ class McpTests(unittest.TestCase):
                                  "arguments": {"farm_id": "10", "worker_id": "100", "cmd": "uptime"}}})
         self.assertIn("dry_run", r["result"]["content"][0]["text"])
 
-    def test_planned_tool_is_curated_error_not_crash(self):
-        r = self.rpc({"jsonrpc": "2.0", "id": 5, "method": "tools/call",
-                      "params": {"name": "hive_ssh_key_status", "arguments": {}}})
+    def test_ssh_tool_without_rigs_is_curated_error_not_crash(self):
+        # Phase 3: hive_ssh_key_status is implemented; with no rigs.toml on
+        # disk it must fail as a curated config_error, never a traceback.
+        import tempfile
+        from unittest import mock
+        with tempfile.TemporaryDirectory() as td:
+            missing = os.path.join(td, "rigs.toml")
+            with mock.patch.dict(os.environ, {"HIVE_RIGS": missing}):
+                r = self.rpc({"jsonrpc": "2.0", "id": 5, "method": "tools/call",
+                              "params": {"name": "hive_ssh_key_status", "arguments": {}}})
         self.assertTrue(r["result"]["isError"])
-        self.assertIn("not_implemented_phase", r["result"]["content"][0]["text"])
+        self.assertIn("config_error", r["result"]["content"][0]["text"])
 
     def test_parse_error(self):
         r = mcp_server.handle_line("{oops", client=self.client)
