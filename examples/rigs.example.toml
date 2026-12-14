@@ -1,0 +1,23 @@
+# Example rig inventory for the SSH layer (DESIGN.md §6).
+# Copy to ~/.config/hiveos-cli/rigs.toml, chmod 600, replace placeholders.
+# NEVER commit a filled-in copy: no live IPs/hostnames in this repo.
+
+[[rigs]]
+name = "rig-alpha"
+farm_id = "0"
+worker_id = "0"
+lan_host = "192.0.2.10"
+ssh_user = "user"
+subnet_group = "site-a"
+jump_via = ""
+keys = ["operator-mac", "operator-vm"]
+
+[[rigs]]
+name = "rig-beta"
+farm_id = "0"
+worker_id = "0"
+lan_host = "198.51.100.20"
+ssh_user = "user"
+subnet_group = "site-b"
+jump_via = "rig-alpha"
+keys = ["operator-mac"]
