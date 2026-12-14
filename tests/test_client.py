@@ -18,7 +18,7 @@ class ClientTests(unittest.TestCase):
     def test_summary_composes(self):
         c = make_client()
         s = c.summary()
-        self.assertEqual(s["totals"], {"farms": 2, "workers": 1, "online": 1})
+        self.assertEqual(s["totals"], {"farms": 2, "workers": 1, "online": 1, "total_hashrate_raw_hs": 0})
 
     def test_dry_run_sends_nothing(self):
         t = FakeTransport(); c = make_client(t)

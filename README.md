@@ -5,7 +5,8 @@ A standalone CLI (`hive`) and MCP server (`hive-mcp`) for managing
 AI agent — full Hive OS API v2 coverage plus an SSH layer for reaching
 rigs directly. Stdlib-first Python: no required third-party dependencies.
 
-> Status: phase 1 — design + scaffold. See [DESIGN.md](DESIGN.md) for the
+> Status: phase 2 — full API family coverage (CLI + MCP, shared client +
+> shaping layer; spec writes guarded, see DESIGN.md §2). See [DESIGN.md](DESIGN.md) for the
 > full API coverage matrix, command tree, tool list, and safety model.
 
 ## Quick start

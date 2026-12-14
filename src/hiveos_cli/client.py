@@ -49,10 +49,12 @@ class HiveClient:
         self.audit_path = audit_path
 
     # -- core -------------------------------------------------------------
-    def request(self, method, path, payload=None, dry_run=False):
+    def request(self, method, path, payload=None, dry_run=False, spec_write=False):
         url = self.config.base_url + path
         if dry_run and method != "GET":
             return {"dry_run": True, "method": method, "path": path, "payload": payload}
+        if spec_write and method != "GET" and not getattr(self.config, 'allow_unverified_writes', False):
+            raise HiveError('spec (unverified) write refused: set allow_unverified_writes=true in config after phase-2 live-read verification, or use dry_run', status=0)
         headers = {"Accept": "application/json", "User-Agent": USER_AGENT}
         if self.config.api_token:
             headers["Authorization"] = "Bearer " + self.config.api_token
@@ -124,16 +126,21 @@ class HiveClient:
         return self.request("GET", "/farms/%s/fs/%s" % (farm_id, fs_id))
 
     def summary(self):
-        """Agent-shaped fleet summary composed from farms + workers + stats."""
+        """Agent-shaped fleet summary: shaped workers + fleet totals."""
+        from .shaping import shape_farm, shape_worker
         farms = self.farms().get("data", [])
-        out = {"farms": [], "totals": {"farms": len(farms), "workers": 0, "online": 0}}
+        out = {"farms": [], "totals": {"farms": len(farms), "workers": 0, "online": 0,
+                                       "total_hashrate_raw_hs": 0}}
         for farm in farms:
-            workers = self.workers(farm["id"]).get("data", [])
-            online = sum(1 for w in workers if (w.get("stats") or {}).get("online"))
-            out["farms"].append({"id": farm["id"], "name": farm.get("name"),
-                                 "workers": len(workers), "online": online})
+            workers = [shape_worker(w) for w in self.workers(farm["id"]).get("data", [])]
+            online = sum(1 for w in workers if w["online"])
+            hr = sum(w["total_hashrate_raw_hs"] or 0 for w in workers)
+            entry = shape_farm(farm)
+            entry.update({"workers_detail": workers, "workers": len(workers), "online": online})
+            out["farms"].append(entry)
             out["totals"]["workers"] += len(workers)
             out["totals"]["online"] += online
+            out["totals"]["total_hashrate_raw_hs"] += hr
         return out
 
     # -- writes (dry_run threaded through every one) ----------------------
@@ -150,3 +157,55 @@ class HiveClient:
     def fs_update(self, fs_id, items, dry_run=False):
         # Account-level PATCH /fs/{id} is the verified route (farm-scoped PATCH 404s).
         return self.request("PATCH", "/fs/%s" % fs_id, {"items": items}, dry_run=dry_run)
+
+
+    # -- phase 2: full family coverage (spec writes guarded, see DESIGN §2) --
+    def worker_stats(self, farm_id, worker_id):
+        w = self.worker(farm_id, worker_id)
+        from .shaping import shape_worker
+        return {"data": shape_worker((w or {}).get("data", w))}
+
+    def fs_apply(self, farm_id, worker_id, fs_id, dry_run=False):
+        # Apply = worker command carrying the flight sheet id (spec route).
+        return self.worker_command(farm_id, worker_id, "fs", {"fs_id": fs_id}, dry_run=dry_run)
+
+    def fs_create(self, farm_id, payload, dry_run=False):
+        return self.request("POST", "/farms/%s/fs" % farm_id, payload, dry_run=dry_run, spec_write=True)
+
+    def fs_delete(self, farm_id, fs_id, dry_run=False):
+        return self.request("DELETE", "/farms/%s/fs/%s" % (farm_id, fs_id), dry_run=dry_run, spec_write=True)
+
+    # wallets
+    def wallets(self, farm_id): return self.request("GET", "/farms/%s/wallets" % farm_id)
+    def wallet(self, farm_id, wid): return self.request("GET", "/farms/%s/wallets/%s" % (farm_id, wid))
+    def wallet_create(self, farm_id, payload, dry_run=False): return self.request("POST", "/farms/%s/wallets" % farm_id, payload, dry_run=dry_run, spec_write=True)
+    def wallet_update(self, farm_id, wid, payload, dry_run=False): return self.request("PATCH", "/farms/%s/wallets/%s" % (farm_id, wid), payload, dry_run=dry_run, spec_write=True)
+    def wallet_delete(self, farm_id, wid, dry_run=False): return self.request("DELETE", "/farms/%s/wallets/%s" % (farm_id, wid), dry_run=dry_run, spec_write=True)
+
+    # overclock profiles
+    def oc_profiles(self, farm_id): return self.request("GET", "/farms/%s/oc" % farm_id)
+    def oc_profile(self, farm_id, oid): return self.request("GET", "/farms/%s/oc/%s" % (farm_id, oid))
+    def oc_create(self, farm_id, payload, dry_run=False): return self.request("POST", "/farms/%s/oc" % farm_id, payload, dry_run=dry_run, spec_write=True)
+    def oc_update(self, farm_id, oid, payload, dry_run=False): return self.request("PATCH", "/farms/%s/oc/%s" % (farm_id, oid), payload, dry_run=dry_run, spec_write=True)
+    def oc_delete(self, farm_id, oid, dry_run=False): return self.request("DELETE", "/farms/%s/oc/%s" % (farm_id, oid), dry_run=dry_run, spec_write=True)
+    def oc_apply(self, farm_id, worker_id, oid, dry_run=False): return self.worker_command(farm_id, worker_id, "oc", {"oc_id": oid}, dry_run=dry_run)
+
+    # tags
+    def tags(self, farm_id): return self.request("GET", "/farms/%s/tags" % farm_id)
+    def tag_create(self, farm_id, payload, dry_run=False): return self.request("POST", "/farms/%s/tags" % farm_id, payload, dry_run=dry_run, spec_write=True)
+    def tag_update(self, farm_id, tid, payload, dry_run=False): return self.request("PATCH", "/farms/%s/tags/%s" % (farm_id, tid), payload, dry_run=dry_run, spec_write=True)
+    def tag_delete(self, farm_id, tid, dry_run=False): return self.request("DELETE", "/farms/%s/tags/%s" % (farm_id, tid), dry_run=dry_run, spec_write=True)
+
+    # schedules
+    def schedules(self, farm_id): return self.request("GET", "/farms/%s/schedules" % farm_id)
+    def schedule(self, farm_id, sid): return self.request("GET", "/farms/%s/schedules/%s" % (farm_id, sid))
+    def schedule_create(self, farm_id, payload, dry_run=False): return self.request("POST", "/farms/%s/schedules" % farm_id, payload, dry_run=dry_run, spec_write=True)
+    def schedule_update(self, farm_id, sid, payload, dry_run=False): return self.request("PATCH", "/farms/%s/schedules/%s" % (farm_id, sid), payload, dry_run=dry_run, spec_write=True)
+    def schedule_delete(self, farm_id, sid, dry_run=False): return self.request("DELETE", "/farms/%s/schedules/%s" % (farm_id, sid), dry_run=dry_run, spec_write=True)
+
+    # convenience worker commands
+    def worker_miner(self, farm_id, worker_id, action, dry_run=False):
+        if action not in ("start", "stop", "restart"): raise HiveError("miner action must be start|stop|restart")
+        return self.worker_command(farm_id, worker_id, "miner", {"action": action}, dry_run=dry_run)
+    def worker_upgrade(self, farm_id, worker_id, dry_run=False):
+        return self.worker_command(farm_id, worker_id, "upgrade", dry_run=dry_run)
