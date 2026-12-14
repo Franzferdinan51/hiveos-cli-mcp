@@ -5,23 +5,50 @@ A standalone CLI (`hive`) and MCP server (`hive-mcp`) for managing
 AI agent — full Hive OS API v2 coverage plus an SSH layer for reaching
 rigs directly. Stdlib-first Python: no required third-party dependencies.
 
-> Status: phase 4 — audit fixes (0.3.1) on top of the phase-3 SSH layer
-> (rig inventory, key status, exec transports, add/remove-key) and the
-> phase-2 full API family coverage (CLI + MCP, shared client + shaping
-> layer; spec writes guarded, see DESIGN.md §2). See [DESIGN.md](DESIGN.md) for the full
+> Status: **v0.3.1** — full Hive OS API v2 family coverage (CLI + MCP,
+> shared client + shaping layer), the SSH rig layer (config-driven
+> inventory, key status, exec transports, confirm-gated add/remove-key),
+> and a completed security audit pass (credential redaction, sensitive-field
+> cleaning on every response, strict dry-run/confirm gates; spec writes
+> stay guarded, see DESIGN.md §2). See [DESIGN.md](DESIGN.md) for the full
 > API coverage matrix, command tree, tool list, and safety model.
 
 ## Quick start
 
 ```sh
-export HIVE_API_TOKEN=...        # or a 0600 config file, see DESIGN.md §5
-python3 -m pip install -e .
+python3 -m pip install git+https://github.com/Franzferdinan51/hiveos-cli-mcp@v0.3.1
+# …or from a checkout: python3 -m pip install -e .
+export HIVE_API_TOKEN=...        # or a 0600 config file, see Configuration
 hive doctor                      # read-only config/auth self-check
 hive farms list
 hive summary
 ```
 
-MCP (stdio, e.g. for an MCP client config):
+## Configuration
+
+- **Token** (first match wins): `HIVE_API_TOKEN` env var, then `api_token`
+  in the config file. The token is never printed, logged, or accepted as a
+  CLI argument; `hive doctor` reports presence + source only.
+- **Config file**: `$HIVE_CONFIG` or `~/.config/hiveos-cli/config.toml`.
+  If it holds a token it must be `chmod 600` — looser permissions are
+  refused. Keys: `api_token`, `base_url` (default
+  `https://api2.hiveos.farm/api/v2`), `allow_unverified_writes`
+  (`true`/`false`, default off — see Safety). An optional 2FA
+  `X-Security-Code` comes from the `HIVE_SECURITY_CODE` env var only.
+- **Rig inventory** (SSH layer): `$HIVE_RIGS` or
+  `~/.config/hiveos-cli/rigs.toml`, also `chmod 600`; format in
+  [`examples/rigs.example.toml`](examples/rigs.example.toml). The repo
+  ships placeholders only — real inventories live in the private file.
+- **Audit log**: executed mutations append one JSON line (timestamp,
+  method, path, status — never the token or payload secrets) to
+  `~/.local/state/hiveos-cli/audit.log`.
+
+## MCP client configs
+
+Snippets only — registering the server with an agent is your call; nothing
+here edits a live agent config.
+
+Generic (Claude Code and other `mcpServers`-style clients):
 
 ```json
 { "mcpServers": { "hiveos": {
@@ -29,12 +56,82 @@ MCP (stdio, e.g. for an MCP client config):
   "env": { "HIVE_API_TOKEN": "..." } } } }
 ```
 
+Hermes (`~/.hermes/config.yaml`):
+
+```yaml
+mcp_servers:
+  hiveos:
+    command: hive-mcp
+    env:
+      HIVE_API_TOKEN: "..."
+```
+
+Codex (`~/.codex/config.toml`):
+
+```toml
+[mcp_servers.hiveos]
+command = "hive-mcp"
+env = { HIVE_API_TOKEN = "..." }
+```
+
+## MCP tools (40)
+
+Reads are open; writes default to `dry_run: true`, and destructive writes
+also require `confirm: true` (the literal boolean — the server validates
+argument types strictly).
+
+- `hive_account` — Current Hive account (token owner).
+- `hive_farms` — List farms with money/billing state.
+- `hive_farm` — One farm.
+- `hive_farm_stats` — Aggregate stats for a farm.
+- `hive_workers` — Workers in a farm.
+- `hive_worker` — One worker in full.
+- `hive_worker_stats` — Shaped stats for one worker (hashrates raw H/s, GPUs merged by bus_id).
+- `hive_worker_messages` — Worker messages for a farm (exec results land here).
+- `hive_flight_sheets` — Flight sheets visible from a farm.
+- `hive_flight_sheet` — One flight sheet.
+- `hive_wallets` — Wallets in a farm.
+- `hive_wallet` — One wallet.
+- `hive_oc_profiles` — Overclock profiles in a farm.
+- `hive_oc_profile` — One OC profile.
+- `hive_tags` — Tags in a farm.
+- `hive_schedules` — Schedules in a farm.
+- `hive_schedule` — One schedule.
+- `hive_summary` — Fleet summary composed from farms+workers (shaped).
+- `hive_worker_exec` — Run a shell command on an online worker via Hive exec.
+- `hive_worker_command` — Send a worker command (reboot/shutdown/miner/upgrade/...). shutdown needs confirm.
+- `hive_fs_update` — PATCH a flight sheet's items (account-level route). Destructive.
+- `hive_fs_apply` — Apply a flight sheet to a worker.
+- `hive_fs_create` — Create a flight sheet (spec write).
+- `hive_fs_delete` — Delete a flight sheet (spec write). Destructive.
+- `hive_wallet_create` — Create a wallet (spec write).
+- `hive_wallet_update` — Update a wallet (spec write).
+- `hive_wallet_delete` — Delete a wallet (spec write). Destructive.
+- `hive_oc_create` — Create an OC profile (spec write).
+- `hive_oc_update` — Update an OC profile (spec write).
+- `hive_oc_delete` — Delete an OC profile (spec write). Destructive.
+- `hive_oc_apply` — Apply an OC profile to a worker.
+- `hive_tag_create` — Create a tag (spec write).
+- `hive_tag_update` — Update a tag (spec write).
+- `hive_tag_delete` — Delete a tag (spec write). Destructive.
+- `hive_schedule_create` — Create a schedule (spec write).
+- `hive_schedule_update` — Update a schedule (spec write).
+- `hive_schedule_delete` — Delete a schedule (spec write). Destructive.
+- `hive_ssh_key_status` — SSH key inventory/status per rig (fingerprint + TCP reachability).
+- `hive_ssh_exec` — SSH exec on a rig (direct, jump host, or Hive exec fallback).
+- `hive_ssh_add_key` — Add an SSH key to a rig's authorized_keys via Hive exec. Destructive.
+
 ## Safety
 
 Read tools are open. Every mutating command/tool supports dry-run
 (MCP writes default to `dry_run: true`); destructive operations also
-require an explicit confirm flag. Mutations are audit-logged without
-secrets. Tokens are never printed or logged.
+require an explicit confirm flag. Spec (not yet live-verified) write
+routes need **both** `allow_unverified_writes = true` in config **and**
+an explicit confirm. Mutations are audit-logged without secrets. Tokens
+are never printed or logged, error messages redact the configured
+credentials, and every API response is stripped of sensitive fields
+(including the rig password field in worker payloads) before it reaches
+CLI or MCP output.
 
 ## Command reference
 
@@ -87,7 +184,7 @@ options:
 
 ```text
 $ hive workers --help
-usage: hive workers [-h] [--data DATA]
+usage: hive workers [-h] [--data DATA] [--worker WORKER_ID]
                     {list,get,stats,messages,command,exec,reboot,shutdown,miner-start,miner-stop,miner-restart,upgrade}
                     farm [worker] [cmd]
 
@@ -100,6 +197,7 @@ positional arguments:
 options:
   -h, --help            show this help message and exit
   --data DATA
+  --worker WORKER_ID
 ```
 
 ```text
