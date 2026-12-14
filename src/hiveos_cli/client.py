@@ -30,11 +30,16 @@ class _NoRedirect(urllib.request.HTTPRedirectHandler):
 
 
 class UrllibTransport:
-    """Real transport: request(method, url, headers, body_bytes) -> (status, text)."""
+    """Real transport: request(method, url, headers, body_bytes) -> (status, text).
+
+    Environment proxies are honoured (urllib default): some environments can
+    only reach the API through a proxy (including credential-swap proxies),
+    so an explicit empty ProxyHandler would break them. Redirects are still
+    refused via _NoRedirect."""
 
     def __call__(self, method, url, headers, body):
         req = urllib.request.Request(url, data=body, method=method, headers=headers)
-        opener = urllib.request.build_opener(_NoRedirect(), urllib.request.ProxyHandler({}))
+        opener = urllib.request.build_opener(_NoRedirect())
         try:
             with opener.open(req, timeout=30) as resp:
                 return resp.status, resp.read().decode("utf-8", errors="replace")
