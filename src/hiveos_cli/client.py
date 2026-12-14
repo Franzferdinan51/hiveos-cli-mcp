@@ -13,9 +13,11 @@ import json
 import os
 import time
 import urllib.error
+import urllib.parse
 import urllib.request
 
 from .errors import AuthError, CloudflareBlock, HiveError, TransportError
+from .shaping import _clean
 
 USER_AGENT = ("Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 "
               "(KHTML, like Gecko) Chrome/126.0 Safari/537.36")
@@ -49,12 +51,27 @@ class HiveClient:
         self.audit_path = audit_path
 
     # -- core -------------------------------------------------------------
-    def request(self, method, path, payload=None, dry_run=False, spec_write=False):
+    def _redact(self, text):
+        if not text:
+            return text
+        out = str(text)
+        for value in (getattr(self.config, "api_token", ""), getattr(self.config, "security_code", "")):
+            if not value:
+                continue
+            for form in {value, urllib.parse.quote(value, safe=""), urllib.parse.quote_plus(value, safe="")}:
+                if form:
+                    out = out.replace(form, "[redacted]")
+        return out
+
+    def request(self, method, path, payload=None, dry_run=False, spec_write=False, confirm=False):
         url = self.config.base_url + path
         if dry_run and method != "GET":
             return {"dry_run": True, "method": method, "path": path, "payload": payload}
-        if spec_write and method != "GET" and not getattr(self.config, 'allow_unverified_writes', False):
-            raise HiveError('spec (unverified) write refused: set allow_unverified_writes=true in config after phase-2 live-read verification, or use dry_run', status=0)
+        if spec_write and method != "GET":
+            if not getattr(self.config, 'allow_unverified_writes', False):
+                raise HiveError('spec (unverified) write refused: allow_unverified_writes is not true in config (set allow_unverified_writes=true after phase-2 live-read verification), or use dry_run', status=0)
+            if confirm is not True:
+                raise HiveError('spec (unverified) write refused: confirm is not true (pass confirm=True / --confirm / confirm=true), or use dry_run', status=0)
         headers = {"Accept": "application/json", "User-Agent": USER_AGENT}
         if self.config.api_token:
             headers["Authorization"] = "Bearer " + self.config.api_token
@@ -66,6 +83,7 @@ class HiveClient:
             headers["Content-Type"] = "application/json"
         status, text = self.transport(method, url, headers, body)
         data = self._handle(status, text, method, path)
+        data = _clean(data)
         if method != "GET":
             self._audit(method, path, status)
         return data
@@ -78,7 +96,7 @@ class HiveClient:
                 return json.loads(text)
             except ValueError:
                 raise HiveError("non-JSON response from %s %s" % (method, path), status=status)
-        snippet = (text or "")[:300]
+        snippet = self._redact((text or "")[:300])
         if status == 401:
             raise AuthError("token rejected by Hive API", status=status)
         if status == 403 and "<html" in snippet.lower():
@@ -116,8 +134,19 @@ class HiveClient:
     def worker(self, farm_id, worker_id):
         return self.request("GET", "/farms/%s/workers/%s" % (farm_id, worker_id))
 
-    def worker_messages(self, farm_id):
-        return self.request("GET", "/farms/%s/workers/messages" % farm_id)
+    def worker_messages(self, farm_id, worker_id=None):
+        data = self.request("GET", "/farms/%s/workers/messages" % farm_id)
+        if worker_id is None:
+            return data
+        def _matches(msg):
+            return isinstance(msg, dict) and "worker_id" in msg and str(msg.get("worker_id")) == str(worker_id)
+        if isinstance(data, dict) and isinstance(data.get("data"), list):
+            out = dict(data)
+            out["data"] = [m for m in data["data"] if _matches(m)]
+            return out
+        if isinstance(data, list):
+            return [m for m in data if _matches(m)]
+        return data
 
     def flight_sheets(self, farm_id):
         return self.request("GET", "/farms/%s/fs" % farm_id)
@@ -125,10 +154,12 @@ class HiveClient:
     def flight_sheet(self, farm_id, fs_id):
         return self.request("GET", "/farms/%s/fs/%s" % (farm_id, fs_id))
 
-    def summary(self):
+    def summary(self, farm_id=None):
         """Agent-shaped fleet summary: shaped workers + fleet totals."""
         from .shaping import shape_farm, shape_worker
         farms = self.farms().get("data", [])
+        if farm_id is not None:
+            farms = [f for f in farms if isinstance(f, dict) and str(f.get("id")) == str(farm_id)]
         out = {"farms": [], "totals": {"farms": len(farms), "workers": 0, "online": 0,
                                        "total_hashrate_raw_hs": 0}}
         for farm in farms:
@@ -169,39 +200,39 @@ class HiveClient:
         # Apply = worker command carrying the flight sheet id (spec route).
         return self.worker_command(farm_id, worker_id, "fs", {"fs_id": fs_id}, dry_run=dry_run)
 
-    def fs_create(self, farm_id, payload, dry_run=False):
-        return self.request("POST", "/farms/%s/fs" % farm_id, payload, dry_run=dry_run, spec_write=True)
+    def fs_create(self, farm_id, payload, dry_run=False, confirm=False):
+        return self.request("POST", "/farms/%s/fs" % farm_id, payload, dry_run=dry_run, spec_write=True, confirm=confirm)
 
-    def fs_delete(self, farm_id, fs_id, dry_run=False):
-        return self.request("DELETE", "/farms/%s/fs/%s" % (farm_id, fs_id), dry_run=dry_run, spec_write=True)
+    def fs_delete(self, farm_id, fs_id, dry_run=False, confirm=False):
+        return self.request("DELETE", "/farms/%s/fs/%s" % (farm_id, fs_id), dry_run=dry_run, spec_write=True, confirm=confirm)
 
     # wallets
     def wallets(self, farm_id): return self.request("GET", "/farms/%s/wallets" % farm_id)
     def wallet(self, farm_id, wid): return self.request("GET", "/farms/%s/wallets/%s" % (farm_id, wid))
-    def wallet_create(self, farm_id, payload, dry_run=False): return self.request("POST", "/farms/%s/wallets" % farm_id, payload, dry_run=dry_run, spec_write=True)
-    def wallet_update(self, farm_id, wid, payload, dry_run=False): return self.request("PATCH", "/farms/%s/wallets/%s" % (farm_id, wid), payload, dry_run=dry_run, spec_write=True)
-    def wallet_delete(self, farm_id, wid, dry_run=False): return self.request("DELETE", "/farms/%s/wallets/%s" % (farm_id, wid), dry_run=dry_run, spec_write=True)
+    def wallet_create(self, farm_id, payload, dry_run=False, confirm=False): return self.request("POST", "/farms/%s/wallets" % farm_id, payload, dry_run=dry_run, spec_write=True, confirm=confirm)
+    def wallet_update(self, farm_id, wid, payload, dry_run=False, confirm=False): return self.request("PATCH", "/farms/%s/wallets/%s" % (farm_id, wid), payload, dry_run=dry_run, spec_write=True, confirm=confirm)
+    def wallet_delete(self, farm_id, wid, dry_run=False, confirm=False): return self.request("DELETE", "/farms/%s/wallets/%s" % (farm_id, wid), dry_run=dry_run, spec_write=True, confirm=confirm)
 
     # overclock profiles
     def oc_profiles(self, farm_id): return self.request("GET", "/farms/%s/oc" % farm_id)
     def oc_profile(self, farm_id, oid): return self.request("GET", "/farms/%s/oc/%s" % (farm_id, oid))
-    def oc_create(self, farm_id, payload, dry_run=False): return self.request("POST", "/farms/%s/oc" % farm_id, payload, dry_run=dry_run, spec_write=True)
-    def oc_update(self, farm_id, oid, payload, dry_run=False): return self.request("PATCH", "/farms/%s/oc/%s" % (farm_id, oid), payload, dry_run=dry_run, spec_write=True)
-    def oc_delete(self, farm_id, oid, dry_run=False): return self.request("DELETE", "/farms/%s/oc/%s" % (farm_id, oid), dry_run=dry_run, spec_write=True)
+    def oc_create(self, farm_id, payload, dry_run=False, confirm=False): return self.request("POST", "/farms/%s/oc" % farm_id, payload, dry_run=dry_run, spec_write=True, confirm=confirm)
+    def oc_update(self, farm_id, oid, payload, dry_run=False, confirm=False): return self.request("PATCH", "/farms/%s/oc/%s" % (farm_id, oid), payload, dry_run=dry_run, spec_write=True, confirm=confirm)
+    def oc_delete(self, farm_id, oid, dry_run=False, confirm=False): return self.request("DELETE", "/farms/%s/oc/%s" % (farm_id, oid), dry_run=dry_run, spec_write=True, confirm=confirm)
     def oc_apply(self, farm_id, worker_id, oid, dry_run=False): return self.worker_command(farm_id, worker_id, "oc", {"oc_id": oid}, dry_run=dry_run)
 
     # tags
     def tags(self, farm_id): return self.request("GET", "/farms/%s/tags" % farm_id)
-    def tag_create(self, farm_id, payload, dry_run=False): return self.request("POST", "/farms/%s/tags" % farm_id, payload, dry_run=dry_run, spec_write=True)
-    def tag_update(self, farm_id, tid, payload, dry_run=False): return self.request("PATCH", "/farms/%s/tags/%s" % (farm_id, tid), payload, dry_run=dry_run, spec_write=True)
-    def tag_delete(self, farm_id, tid, dry_run=False): return self.request("DELETE", "/farms/%s/tags/%s" % (farm_id, tid), dry_run=dry_run, spec_write=True)
+    def tag_create(self, farm_id, payload, dry_run=False, confirm=False): return self.request("POST", "/farms/%s/tags" % farm_id, payload, dry_run=dry_run, spec_write=True, confirm=confirm)
+    def tag_update(self, farm_id, tid, payload, dry_run=False, confirm=False): return self.request("PATCH", "/farms/%s/tags/%s" % (farm_id, tid), payload, dry_run=dry_run, spec_write=True, confirm=confirm)
+    def tag_delete(self, farm_id, tid, dry_run=False, confirm=False): return self.request("DELETE", "/farms/%s/tags/%s" % (farm_id, tid), dry_run=dry_run, spec_write=True, confirm=confirm)
 
     # schedules
     def schedules(self, farm_id): return self.request("GET", "/farms/%s/schedules" % farm_id)
     def schedule(self, farm_id, sid): return self.request("GET", "/farms/%s/schedules/%s" % (farm_id, sid))
-    def schedule_create(self, farm_id, payload, dry_run=False): return self.request("POST", "/farms/%s/schedules" % farm_id, payload, dry_run=dry_run, spec_write=True)
-    def schedule_update(self, farm_id, sid, payload, dry_run=False): return self.request("PATCH", "/farms/%s/schedules/%s" % (farm_id, sid), payload, dry_run=dry_run, spec_write=True)
-    def schedule_delete(self, farm_id, sid, dry_run=False): return self.request("DELETE", "/farms/%s/schedules/%s" % (farm_id, sid), dry_run=dry_run, spec_write=True)
+    def schedule_create(self, farm_id, payload, dry_run=False, confirm=False): return self.request("POST", "/farms/%s/schedules" % farm_id, payload, dry_run=dry_run, spec_write=True, confirm=confirm)
+    def schedule_update(self, farm_id, sid, payload, dry_run=False, confirm=False): return self.request("PATCH", "/farms/%s/schedules/%s" % (farm_id, sid), payload, dry_run=dry_run, spec_write=True, confirm=confirm)
+    def schedule_delete(self, farm_id, sid, dry_run=False, confirm=False): return self.request("DELETE", "/farms/%s/schedules/%s" % (farm_id, sid), dry_run=dry_run, spec_write=True, confirm=confirm)
 
     # convenience worker commands
     def worker_miner(self, farm_id, worker_id, action, dry_run=False):

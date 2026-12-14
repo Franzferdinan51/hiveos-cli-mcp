@@ -13,7 +13,7 @@ from .config import load_config
 from .errors import HiveError
 
 PROTOCOL = "2024-11-05"
-VERSION = "0.3.0"
+VERSION = "0.3.1"
 _S = {"type": "string"}
 _J = {"type": "string", "description": "JSON-encoded object payload"}
 
@@ -26,7 +26,7 @@ _TOOLS = [
     ("hive_workers", "Workers in a farm.", {"farm_id": "farm id"}, "read", None),
     ("hive_worker", "One worker in full.", {"farm_id": "farm id", "worker_id": "worker id"}, "read", None),
     ("hive_worker_stats", "Shaped stats for one worker (hashrates raw H/s, GPUs merged by bus_id).", {"farm_id": "farm id", "worker_id": "worker id"}, "read", None),
-    ("hive_worker_messages", "Worker messages for a farm (exec results land here).", {"farm_id": "farm id"}, "read", None),
+    ("hive_worker_messages", "Worker messages for a farm (exec results land here).", {"farm_id": "farm id", "worker_id": "optional worker filter"}, "read", None),
     ("hive_flight_sheets", "Flight sheets visible from a farm.", {"farm_id": "farm id"}, "read", None),
     ("hive_flight_sheet", "One flight sheet.", {"farm_id": "farm id", "fs_id": "flight sheet id"}, "read", None),
     ("hive_wallets", "Wallets in a farm.", {"farm_id": "farm id"}, "read", None),
@@ -36,7 +36,7 @@ _TOOLS = [
     ("hive_tags", "Tags in a farm.", {"farm_id": "farm id"}, "read", None),
     ("hive_schedules", "Schedules in a farm.", {"farm_id": "farm id"}, "read", None),
     ("hive_schedule", "One schedule.", {"farm_id": "farm id", "schedule_id": "schedule id"}, "read", None),
-    ("hive_summary", "Fleet summary composed from farms+workers (shaped).", {}, "read", None),
+    ("hive_summary", "Fleet summary composed from farms+workers (shaped).", {"farm_id": "optional farm filter"}, "read", None),
     ("hive_worker_exec", "Run a shell command on an online worker via Hive exec.", {"farm_id": "farm id", "worker_id": "worker id", "cmd": "shell command"}, "write", None),
     ("hive_worker_command", "Send a worker command (reboot/shutdown/miner/upgrade/...). shutdown needs confirm.", {"farm_id": "farm id", "worker_id": "worker id", "command": "command name"}, "write", None),
     ("hive_fs_update", "PATCH a flight sheet's items (account-level route). Destructive.", {"fs_id": "flight sheet id", "items_json": "items as a JSON string"}, "write", None),
@@ -70,6 +70,8 @@ def tool_defs():
         props = {a: dict(_S, description=d) for a, d in args.items()}
         if payload_arg:
             props[payload_arg] = dict(_J)
+        if name == "hive_worker_command":
+            props["data_json"] = dict(_J)
         if kind == "write":
             props["dry_run"] = {"type": "boolean", "description": "default true; false sends the request"}
             props["confirm"] = {"type": "boolean", "description": "required true for destructive ops"}
@@ -91,8 +93,14 @@ def _payload(args):
 def call_tool(name, args, client=None):
     args = args or {}
     client = client or _client()
-    dry = args.get("dry_run", True)
-    if name in DESTRUCTIVE and not dry and not args.get("confirm"):
+    if "dry_run" in args:
+        if type(args["dry_run"]) is not bool:
+            raise HiveError("dry_run must be a boolean")
+        dry = args["dry_run"]
+    else:
+        dry = True
+    confirm = args.get("confirm") is True
+    if name in DESTRUCTIVE and not dry and confirm is not True:
         raise HiveError("%s is destructive: needs confirm=true (or dry_run)" % name)
     f, w = args.get("farm_id"), args.get("worker_id")
     table = {
@@ -103,7 +111,7 @@ def call_tool(name, args, client=None):
         "hive_workers": lambda: client.workers(f),
         "hive_worker": lambda: client.worker(f, w),
         "hive_worker_stats": lambda: client.worker_stats(f, w),
-        "hive_worker_messages": lambda: client.worker_messages(f),
+        "hive_worker_messages": lambda: client.worker_messages(f, args.get("worker_id") or None),
         "hive_flight_sheets": lambda: client.flight_sheets(f),
         "hive_flight_sheet": lambda: client.flight_sheet(f, args["fs_id"]),
         "hive_wallets": lambda: client.wallets(f),
@@ -113,26 +121,26 @@ def call_tool(name, args, client=None):
         "hive_tags": lambda: client.tags(f),
         "hive_schedules": lambda: client.schedules(f),
         "hive_schedule": lambda: client.schedule(f, args["schedule_id"]),
-        "hive_summary": lambda: client.summary(),
+        "hive_summary": lambda: client.summary(farm_id=args.get("farm_id") or None),
         "hive_worker_exec": lambda: client.worker_exec(f, w, args.get("cmd", ""), dry_run=dry),
         "hive_worker_command": lambda: _worker_command(client, args, dry),
         "hive_fs_update": lambda: client.fs_update(args["fs_id"], json.loads(args.get("items_json", "[]")), dry_run=dry),
         "hive_fs_apply": lambda: client.fs_apply(f, w, args["fs_id"], dry_run=dry),
-        "hive_fs_create": lambda: client.fs_create(f, _payload(args), dry_run=dry),
-        "hive_fs_delete": lambda: client.fs_delete(f, args["fs_id"], dry_run=dry),
-        "hive_wallet_create": lambda: client.wallet_create(f, _payload(args), dry_run=dry),
-        "hive_wallet_update": lambda: client.wallet_update(f, args["wallet_id"], _payload(args), dry_run=dry),
-        "hive_wallet_delete": lambda: client.wallet_delete(f, args["wallet_id"], dry_run=dry),
-        "hive_oc_create": lambda: client.oc_create(f, _payload(args), dry_run=dry),
-        "hive_oc_update": lambda: client.oc_update(f, args["oc_id"], _payload(args), dry_run=dry),
-        "hive_oc_delete": lambda: client.oc_delete(f, args["oc_id"], dry_run=dry),
+        "hive_fs_create": lambda: client.fs_create(f, _payload(args), dry_run=dry, confirm=confirm),
+        "hive_fs_delete": lambda: client.fs_delete(f, args["fs_id"], dry_run=dry, confirm=confirm),
+        "hive_wallet_create": lambda: client.wallet_create(f, _payload(args), dry_run=dry, confirm=confirm),
+        "hive_wallet_update": lambda: client.wallet_update(f, args["wallet_id"], _payload(args), dry_run=dry, confirm=confirm),
+        "hive_wallet_delete": lambda: client.wallet_delete(f, args["wallet_id"], dry_run=dry, confirm=confirm),
+        "hive_oc_create": lambda: client.oc_create(f, _payload(args), dry_run=dry, confirm=confirm),
+        "hive_oc_update": lambda: client.oc_update(f, args["oc_id"], _payload(args), dry_run=dry, confirm=confirm),
+        "hive_oc_delete": lambda: client.oc_delete(f, args["oc_id"], dry_run=dry, confirm=confirm),
         "hive_oc_apply": lambda: client.oc_apply(f, w, args["oc_id"], dry_run=dry),
-        "hive_tag_create": lambda: client.tag_create(f, _payload(args), dry_run=dry),
-        "hive_tag_update": lambda: client.tag_update(f, args["tag_id"], _payload(args), dry_run=dry),
-        "hive_tag_delete": lambda: client.tag_delete(f, args["tag_id"], dry_run=dry),
-        "hive_schedule_create": lambda: client.schedule_create(f, _payload(args), dry_run=dry),
-        "hive_schedule_update": lambda: client.schedule_update(f, args["schedule_id"], _payload(args), dry_run=dry),
-        "hive_schedule_delete": lambda: client.schedule_delete(f, args["schedule_id"], dry_run=dry),
+        "hive_tag_create": lambda: client.tag_create(f, _payload(args), dry_run=dry, confirm=confirm),
+        "hive_tag_update": lambda: client.tag_update(f, args["tag_id"], _payload(args), dry_run=dry, confirm=confirm),
+        "hive_tag_delete": lambda: client.tag_delete(f, args["tag_id"], dry_run=dry, confirm=confirm),
+        "hive_schedule_create": lambda: client.schedule_create(f, _payload(args), dry_run=dry, confirm=confirm),
+        "hive_schedule_update": lambda: client.schedule_update(f, args["schedule_id"], _payload(args), dry_run=dry, confirm=confirm),
+        "hive_schedule_delete": lambda: client.schedule_delete(f, args["schedule_id"], dry_run=dry, confirm=confirm),
     }
     if name in ("hive_ssh_key_status", "hive_ssh_exec", "hive_ssh_add_key"):
         from . import ssh_layer
@@ -143,16 +151,23 @@ def call_tool(name, args, client=None):
             return ssh_layer.ssh_exec(client.config, rigs, args["rig"], args.get("cmd", ""),
                                       dry_run=dry, client=client)
         return ssh_layer.add_key(client.config, rigs, args["rig"], args["key_name"], client,
-                                  dry_run=dry, confirm=args.get("confirm", False))
+                                  dry_run=dry, confirm=confirm)
     if name not in table:
         raise HiveError("unknown tool %s" % name)
     return table[name]()
 
 
 def _worker_command(client, args, dry):
-    if args.get("command") == "shutdown" and not dry and not args.get("confirm"):
+    if args.get("command") == "shutdown" and not dry and args.get("confirm") is not True:
         raise HiveError("shutdown needs confirm=true (or dry_run)")
-    data = json.loads(args["data_json"]) if args.get("data_json") else None
+    data = None
+    if args.get("data_json"):
+        try:
+            data = json.loads(args["data_json"])
+        except (ValueError, TypeError):
+            raise HiveError("data_json must be a JSON object")
+        if not isinstance(data, dict):
+            raise HiveError("data_json must be a JSON object")
     return client.worker_command(args["farm_id"], args["worker_id"], args.get("command", ""), data, dry_run=dry)
 
 

@@ -309,6 +309,26 @@ def _derive_key_file(rigs, rig):
     return None
 
 
+_OPERAND_RE = re.compile(r"^[A-Za-z0-9._-]+$")
+
+
+def _validate_operand(value, field):
+    text = str(value or "")
+    if not text or text.startswith("-") or not _OPERAND_RE.match(text):
+        raise ConfigError("invalid %s: %r" % (field, text))
+    return text
+
+
+def _validate_port(value):
+    try:
+        port = int(value)
+    except (TypeError, ValueError):
+        raise ConfigError("invalid ssh_port: %r" % (value,))
+    if port < 1 or port > 65535:
+        raise ConfigError("invalid ssh_port: %r (must be 1..65535)" % (value,))
+    return port
+
+
 def _default_runner(argv):
     return subprocess.run(argv, capture_output=True, text=True, timeout=60)
 
@@ -324,9 +344,12 @@ def ssh_exec(config, rigs, rig_name, command, dry_run=False, runner=None, client
         raise HiveError("ssh exec needs a non-empty command")
     rig = get_rig(rigs, rig_name)
     host = rig.get("lan_host") or ""
-    port = int(rig.get("ssh_port") or 22)
+    port = _validate_port(22 if rig.get("ssh_port") is None else rig.get("ssh_port"))
     user = rig.get("ssh_user") or "user"
     jump_via = rig.get("jump_via") or None
+    if host:
+        _validate_operand(user, "ssh_user")
+        _validate_operand(host, "lan_host")
     if not host:
         if client is not None and rig.get("farm_id") and rig.get("worker_id"):
             return {"transport": "hive-exec", "fallback_from": "ssh",
@@ -340,7 +363,9 @@ def ssh_exec(config, rigs, rig_name, command, dry_run=False, runner=None, client
         argv += ["-i", key_file]
     if jump_via:
         jump = get_rig(rigs, jump_via)
-        argv += ["-J", "%s@%s" % (jump.get("ssh_user") or "user", jump.get("lan_host") or "")]
+        jump_user = _validate_operand(jump.get("ssh_user") or "user", "jump ssh_user")
+        jump_host = _validate_operand(jump.get("lan_host") or "", "jump lan_host")
+        argv += ["-J", "%s@%s" % (jump_user, jump_host)]
     argv += ["-p", str(port), "%s@%s" % (user, host), command]
     if dry_run:
         return {"dry_run": True, "transport": transport, "argv": argv}

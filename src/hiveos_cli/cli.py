@@ -68,6 +68,7 @@ def build_parser():
                                        "miner-start", "miner-stop", "miner-restart", "upgrade"])
     wk.add_argument("farm"); wk.add_argument("worker", nargs="?"); wk.add_argument("cmd", nargs="?")
     wk.add_argument("--data", dest="data")
+    wk.add_argument("--worker", dest="worker_filter", default=None, metavar="WORKER_ID")
     fs = sub.add_parser("fs"); fs.add_argument("action", choices=["list", "get", "create", "update", "delete", "apply"])
     fs.add_argument("farm", nargs="?"); fs.add_argument("fs_id", nargs="?"); fs.add_argument("worker", nargs="?")
     fs.add_argument("--file", dest="file"); fs.add_argument("--data", dest="data")
@@ -112,7 +113,7 @@ def dispatch(client, args):
         if a == "list": return client.workers(args.farm)
         if a == "get": return client.worker(args.farm, args.worker)
         if a == "stats": return client.worker_stats(args.farm, args.worker)
-        if a == "messages": return client.worker_messages(args.farm)
+        if a == "messages": return client.worker_messages(args.farm, worker_id=getattr(args, "worker_filter", None) or getattr(args, "worker", None))
         if a == "exec": return client.worker_exec(args.farm, args.worker, args.cmd or "", dry_run=dry)
         if a == "command":
             _guard(args, destructive=(args.cmd == "shutdown"))
@@ -127,18 +128,18 @@ def dispatch(client, args):
     if g == "fs":
         if a == "list": return client.flight_sheets(args.farm)
         if a == "get": return client.flight_sheet(args.farm, args.fs_id)
-        if a == "create": return client.fs_create(args.farm, _payload(args), dry_run=dry)
+        if a == "create": return client.fs_create(args.farm, _payload(args), dry_run=dry, confirm=args.confirm)
         if a == "update":
             _guard(args, destructive=True)
             items = _payload(args)
             return client.fs_update(args.fs_id or args.farm, items.get("items", items) if isinstance(items, dict) else items, dry_run=dry)
         if a == "delete":
-            _guard(args, destructive=True); return client.fs_delete(args.farm, args.fs_id, dry_run=dry)
+            _guard(args, destructive=True); return client.fs_delete(args.farm, args.fs_id, dry_run=dry, confirm=args.confirm)
         if a == "apply": return client.fs_apply(args.farm, args.worker, args.fs_id, dry_run=dry)
     if g in ("wallets", "oc", "tags", "schedules"):
         return _dispatch_crud(client, args)
     if g == "summary":
-        return client.summary()
+        return client.summary(farm_id=getattr(args, "farm", None))
     if g == "ssh":
         from . import ssh_layer
         rigs = ssh_layer.load_rigs(getattr(args, "rigs", None))
@@ -167,21 +168,21 @@ def _dispatch_crud(client, args):
         return client.oc_apply(farm, args.worker, ident, dry_run=dry)
     table = {
         "wallets": {"list": lambda: client.wallets(farm), "get": lambda: client.wallet(farm, ident),
-                    "create": lambda: client.wallet_create(farm, _payload(args), dry_run=dry),
-                    "update": lambda: client.wallet_update(farm, ident, _payload(args), dry_run=dry),
-                    "delete": lambda: client.wallet_delete(farm, ident, dry_run=dry)},
+                    "create": lambda: client.wallet_create(farm, _payload(args), dry_run=dry, confirm=args.confirm),
+                    "update": lambda: client.wallet_update(farm, ident, _payload(args), dry_run=dry, confirm=args.confirm),
+                    "delete": lambda: client.wallet_delete(farm, ident, dry_run=dry, confirm=args.confirm)},
         "oc": {"list": lambda: client.oc_profiles(farm), "get": lambda: client.oc_profile(farm, ident),
-               "create": lambda: client.oc_create(farm, _payload(args), dry_run=dry),
-               "update": lambda: client.oc_update(farm, ident, _payload(args), dry_run=dry),
-               "delete": lambda: client.oc_delete(farm, ident, dry_run=dry)},
+               "create": lambda: client.oc_create(farm, _payload(args), dry_run=dry, confirm=args.confirm),
+               "update": lambda: client.oc_update(farm, ident, _payload(args), dry_run=dry, confirm=args.confirm),
+               "delete": lambda: client.oc_delete(farm, ident, dry_run=dry, confirm=args.confirm)},
         "tags": {"list": lambda: client.tags(farm),
-                 "create": lambda: client.tag_create(farm, _payload(args), dry_run=dry),
-                 "update": lambda: client.tag_update(farm, ident, _payload(args), dry_run=dry),
-                 "delete": lambda: client.tag_delete(farm, ident, dry_run=dry)},
+                 "create": lambda: client.tag_create(farm, _payload(args), dry_run=dry, confirm=args.confirm),
+                 "update": lambda: client.tag_update(farm, ident, _payload(args), dry_run=dry, confirm=args.confirm),
+                 "delete": lambda: client.tag_delete(farm, ident, dry_run=dry, confirm=args.confirm)},
         "schedules": {"list": lambda: client.schedules(farm), "get": lambda: client.schedule(farm, ident),
-                      "create": lambda: client.schedule_create(farm, _payload(args), dry_run=dry),
-                      "update": lambda: client.schedule_update(farm, ident, _payload(args), dry_run=dry),
-                      "delete": lambda: client.schedule_delete(farm, ident, dry_run=dry)},
+                      "create": lambda: client.schedule_create(farm, _payload(args), dry_run=dry, confirm=args.confirm),
+                      "update": lambda: client.schedule_update(farm, ident, _payload(args), dry_run=dry, confirm=args.confirm),
+                      "delete": lambda: client.schedule_delete(farm, ident, dry_run=dry, confirm=args.confirm)},
     }
     if a == "delete":
         _guard(args, destructive=True)
