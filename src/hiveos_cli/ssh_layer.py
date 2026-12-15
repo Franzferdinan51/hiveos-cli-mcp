@@ -140,7 +140,12 @@ def load_rigs(path=None):
     with open(path, "r", encoding="utf-8") as fh:
         parsed = _parse_rigs_toml(fh.read())
     rigs_list = []
-    for entry in parsed.get("rigs", []) or []:
+    rigs_raw = parsed.get("rigs", [])
+    if not isinstance(rigs_raw, list):
+        raise ConfigError("rigs file has a [rigs] table instead of [[rigs]] blocks")
+    for entry in rigs_raw or []:
+        if not isinstance(entry, dict):
+            continue
         rig = dict(entry)
         rig.setdefault("ssh_user", "user")
         rig.setdefault("ssh_port", 22)

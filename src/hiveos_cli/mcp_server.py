@@ -13,7 +13,7 @@ from .config import load_config
 from .errors import HiveError
 
 PROTOCOL = "2024-11-05"
-VERSION = "0.3.4"
+VERSION = "0.3.5"
 _S = {"type": "string"}
 _J = {"type": "string", "description": "JSON-encoded object payload"}
 
@@ -232,8 +232,10 @@ def handle(msg, client=None):
     if isinstance(method, str) and method.startswith("notifications/"):
         return None
     if method == "initialize":
+        requested = params.get("protocolVersion")
+        version = requested if requested in (PROTOCOL,) else PROTOCOL
         return {"jsonrpc": "2.0", "id": mid, "result": {
-            "protocolVersion": params.get("protocolVersion") or PROTOCOL,
+            "protocolVersion": version,
             "capabilities": {"tools": {}}, "serverInfo": {"name": "hiveos", "version": VERSION}}}
     if method == "ping":
         return {"jsonrpc": "2.0", "id": mid, "result": {}}

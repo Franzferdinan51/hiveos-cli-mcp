@@ -72,11 +72,11 @@ def load_config(path=None, env=None):
                     "config file %s holds a token but has permissions %04o; chmod 600 it" % (path, mode))
     token, source = "", "none"
     if env.get("HIVE_API_TOKEN"):
-        token, source = env["HIVE_API_TOKEN"], "env"
+        token, source = env["HIVE_API_TOKEN"].strip(), "env"
     elif raw.get("api_token"):
-        token, source = raw["api_token"], "file"
+        token, source = raw["api_token"].strip(), "file"
     return Config(api_token=token, token_source=source,
                   base_url=raw.get("base_url", "https://api2.hiveos.farm/api/v2"),
-                  security_code=env.get("HIVE_SECURITY_CODE", ""),
+                  security_code=env.get("HIVE_SECURITY_CODE", "").strip(),
                   allow_unverified_writes=str(raw.get("allow_unverified_writes", "")).lower() == "true",
                   raw=raw)
