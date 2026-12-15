@@ -1,8 +1,10 @@
 """Config + token loading.
 
 Token sources, first match wins: HIVE_API_TOKEN env, then the config file.
-The config file must be 0o600 or stricter if it holds a token. The token is
-never printed or logged; `describe()` reports presence + source only.
+On POSIX the config file must be 0o600 or stricter if it holds a token
+(Windows has no POSIX mode bits, so the check is skipped there; keep the
+file under your user profile). The token is never printed or logged;
+`describe()` reports presence + source only.
 """
 import os
 import stat
@@ -65,7 +67,7 @@ def load_config(path=None, env=None):
     if os.path.exists(path):
         with open(path, "r", encoding="utf-8") as fh:
             raw = _parse_minimal_toml(fh.read())
-        if raw.get("api_token"):
+        if raw.get("api_token") and os.name != "nt":
             mode = stat.S_IMODE(os.stat(path).st_mode)
             if mode & 0o077:
                 raise ConfigError(

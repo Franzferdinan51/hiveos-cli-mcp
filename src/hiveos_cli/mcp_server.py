@@ -13,7 +13,7 @@ from .config import load_config
 from .errors import HiveError
 
 PROTOCOL = "2024-11-05"
-VERSION = "0.3.5"
+VERSION = "0.3.6"
 _S = {"type": "string"}
 _J = {"type": "string", "description": "JSON-encoded object payload"}
 
