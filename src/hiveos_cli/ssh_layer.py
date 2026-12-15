@@ -300,7 +300,7 @@ def key_status(config, rigs, rig_name=None, tcp_check=True, connector=None):
 
 def _derive_key_file(rigs, rig):
     if rig.get("key_file"):
-        return rig["key_file"]
+        return os.path.expanduser(rig["key_file"])
     for key_name in rig.get("keys", []) or []:
         try:
             detail = _resolve_key_detail(rigs, key_name)

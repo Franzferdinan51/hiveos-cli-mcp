@@ -94,7 +94,7 @@ class HiveClient:
         return data
 
     def _handle(self, status, text, method, path):
-        if status in (200, 201):
+        if 200 <= status < 300:
             if not text.strip():
                 return {}  # e.g. PATCH /fs/{id} returns an empty body on success
             try:
@@ -199,7 +199,10 @@ class HiveClient:
     def worker_stats(self, farm_id, worker_id):
         w = self.worker(farm_id, worker_id)
         from .shaping import shape_worker
-        return {"data": shape_worker((w or {}).get("data", w))}
+        data = w.get("data") if isinstance(w, dict) else None
+        if not isinstance(data, dict):
+            data = w if isinstance(w, dict) and "data" not in w else {}
+        return {"data": shape_worker(data)}
 
     def fs_apply(self, farm_id, worker_id, fs_id, dry_run=False):
         # Apply = worker command carrying the flight sheet id (spec route).

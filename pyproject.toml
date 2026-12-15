@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "hiveos-cli"
-version = "0.3.3"
+version = "0.3.4"
 description = "CLI (hive) and MCP server (hive-mcp) for the Hive OS API v2, plus an SSH rig layer"
 readme = "README.md"
 license = { text = "MIT" }

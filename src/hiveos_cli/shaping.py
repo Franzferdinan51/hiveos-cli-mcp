@@ -21,9 +21,17 @@ def _clean(obj):
 
 
 def shape_worker(w):
-    stats = w.get("stats") or {}
-    miners = w.get("miners_summary") or {}
+    if not isinstance(w, dict):
+        w = {}
+    stats = w.get("stats")
+    if not isinstance(stats, dict):
+        stats = {}
+    miners = w.get("miners_summary")
+    if not isinstance(miners, dict):
+        miners = {}
     hashrates = miners.get("hashrates") or []
+    if not isinstance(hashrates, list):
+        hashrates = []
     gpu_info = {g.get("bus_id"): g for g in (w.get("gpu_info") or []) if isinstance(g, dict)}
     gpus = []
     for gs in (w.get("gpu_stats") or []):
@@ -49,7 +57,11 @@ def shape_worker(w):
 
 
 def shape_farm(f):
-    money = f.get("money") or {}
+    if not isinstance(f, dict):
+        f = {}
+    money = f.get("money")
+    if not isinstance(money, dict):
+        money = {}
     return {"id": f.get("id"), "name": f.get("name"), "workers_count": f.get("workers_count"),
             "balance": money.get("balance"), "daily_cost": money.get("daily_price") or money.get("daily_cost"),
             "monthly_cost": money.get("monthly_price") or money.get("monthly_cost"),
@@ -63,7 +75,9 @@ def shape_fs_item(item):
     miner_config.install_url; built-in miner -> miner_config.ver plus the
     item's miner_alt == 'ver. X.Y.Z' (server validates ver against Hive's own
     packaged builds; unknown top-level fields are silently dropped)."""
-    mc = item.get("miner_config") or {}
+    mc = item.get("miner_config")
+    if not isinstance(mc, dict):
+        mc = {}
     return {"coin": item.get("coin"), "miner": item.get("miner"), "miner_alt": item.get("miner_alt"),
             "pool": item.get("pool"), "wallet_id": item.get("wal_id") or item.get("wallet_id"),
             "miner_ver": mc.get("ver"), "install_url": mc.get("install_url"),
