@@ -12,12 +12,26 @@ from .errors import ConfigError
 DEFAULT_CONFIG = os.path.expanduser("~/.config/hiveos-cli/config.toml")
 
 
+def _strip_comment(line):
+    out, quote = [], None
+    for ch in line:
+        if quote:
+            if ch == quote:
+                quote = None
+        elif ch in ("\"", "'"):
+            quote = ch
+        elif ch == "#":
+            break
+        out.append(ch)
+    return "".join(out).rstrip()
+
+
 def _parse_minimal_toml(text):
     """Parse the flat `key = "value"` subset this tool uses (stdlib-first)."""
     out = {}
     for line in text.splitlines():
-        line = line.strip()
-        if not line or line.startswith("#") or line.startswith("["):
+        line = _strip_comment(line).strip()
+        if not line or line.startswith("["):
             continue
         if "=" not in line:
             continue
@@ -46,7 +60,7 @@ class Config:
 
 def load_config(path=None, env=None):
     env = os.environ if env is None else env
-    path = path or env.get("HIVE_CONFIG") or DEFAULT_CONFIG
+    path = os.path.expanduser(path or env.get("HIVE_CONFIG") or DEFAULT_CONFIG)
     raw = {}
     if os.path.exists(path):
         with open(path, "r", encoding="utf-8") as fh:

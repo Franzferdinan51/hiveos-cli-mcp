@@ -124,7 +124,7 @@ def _parse_rigs_toml(text):
 
 
 def rigs_path(path=None):
-    return path or os.environ.get("HIVE_RIGS") or DEFAULT_RIGS
+    return os.path.expanduser(path or os.environ.get("HIVE_RIGS") or DEFAULT_RIGS)
 
 
 def load_rigs(path=None):
@@ -262,7 +262,10 @@ def key_status(config, rigs, rig_name=None, tcp_check=True, connector=None):
     out = []
     for rig in selected:
         host = rig.get("lan_host") or ""
-        port = int(rig.get("ssh_port") or 22)
+        try:
+            port = _validate_port(22 if rig.get("ssh_port") is None else rig.get("ssh_port"))
+        except ConfigError:
+            port = 22
         jump_via = rig.get("jump_via") or None
         key_entries = []
         for key_name in rig.get("keys", []) or []:
@@ -333,8 +336,8 @@ def _default_runner(argv):
     return subprocess.run(argv, capture_output=True, text=True, timeout=60)
 
 
-def _exec_fallback(client, rig, command):
-    return client.worker_exec(rig.get("farm_id"), rig.get("worker_id"), command)
+def _exec_fallback(client, rig, command, dry_run=False):
+    return client.worker_exec(rig.get("farm_id"), rig.get("worker_id"), command, dry_run=dry_run)
 
 
 def ssh_exec(config, rigs, rig_name, command, dry_run=False, runner=None, client=None):
@@ -351,6 +354,9 @@ def ssh_exec(config, rigs, rig_name, command, dry_run=False, runner=None, client
         _validate_operand(user, "ssh_user")
         _validate_operand(host, "lan_host")
     if not host:
+        if dry_run:
+            return {"dry_run": True, "transport": "hive-exec", "fallback_from": "ssh",
+                    "rig": rig_name, "command": command}
         if client is not None and rig.get("farm_id") and rig.get("worker_id"):
             return {"transport": "hive-exec", "fallback_from": "ssh",
                     "result": _exec_fallback(client, rig, command)}
@@ -465,7 +471,7 @@ def remove_key(config, rigs, rig_name, key_name, client, dry_run=False, confirm=
                sleeper=None, attempts=10):
     rig, resolved, fingerprint = _resolve_rig_key(rigs, rig_name, key_name)
     blob = resolved["public_line"].split()[1]
-    snippet = ("grep -vF '%s' ~/.ssh/authorized_keys > ~/.ssh/authorized_keys.tmp && "
+    snippet = ("(grep -vF '%s' ~/.ssh/authorized_keys > ~/.ssh/authorized_keys.tmp || true) && "
                "mv ~/.ssh/authorized_keys.tmp ~/.ssh/authorized_keys && "
                "chmod 600 ~/.ssh/authorized_keys" % blob)
     if dry_run:

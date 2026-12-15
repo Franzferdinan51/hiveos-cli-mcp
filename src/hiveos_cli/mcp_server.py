@@ -13,7 +13,7 @@ from .config import load_config
 from .errors import HiveError
 
 PROTOCOL = "2024-11-05"
-VERSION = "0.3.2"
+VERSION = "0.3.3"
 _S = {"type": "string"}
 _J = {"type": "string", "description": "JSON-encoded object payload"}
 
@@ -63,6 +63,49 @@ _TOOLS = [
 DESTRUCTIVE = {"hive_fs_update", "hive_fs_delete", "hive_wallet_delete", "hive_oc_delete",
                "hive_tag_delete", "hive_schedule_delete", "hive_ssh_add_key"}
 
+# Required keys per tool (explicit, not guessed from description text).
+_REQUIRED = {
+    "hive_farm": ["farm_id"],
+    "hive_farm_stats": ["farm_id"],
+    "hive_workers": ["farm_id"],
+    "hive_worker": ["farm_id", "worker_id"],
+    "hive_worker_stats": ["farm_id", "worker_id"],
+    "hive_worker_messages": ["farm_id"],
+    "hive_flight_sheets": ["farm_id"],
+    "hive_flight_sheet": ["farm_id", "fs_id"],
+    "hive_wallets": ["farm_id"],
+    "hive_wallet": ["farm_id", "wallet_id"],
+    "hive_oc_profiles": ["farm_id"],
+    "hive_oc_profile": ["farm_id", "oc_id"],
+    "hive_tags": ["farm_id"],
+    "hive_schedules": ["farm_id"],
+    "hive_schedule": ["farm_id", "schedule_id"],
+    "hive_worker_exec": ["farm_id", "worker_id", "cmd"],
+    "hive_worker_command": ["farm_id", "worker_id", "command"],
+    "hive_fs_update": ["fs_id", "items_json"],
+    "hive_fs_apply": ["farm_id", "worker_id", "fs_id"],
+    "hive_fs_create": ["farm_id"],
+    "hive_fs_delete": ["farm_id", "fs_id"],
+    "hive_wallet_create": ["farm_id"],
+    "hive_wallet_update": ["farm_id", "wallet_id"],
+    "hive_wallet_delete": ["farm_id", "wallet_id"],
+    "hive_oc_create": ["farm_id"],
+    "hive_oc_update": ["farm_id", "oc_id"],
+    "hive_oc_delete": ["farm_id", "oc_id"],
+    "hive_oc_apply": ["farm_id", "worker_id", "oc_id"],
+    "hive_tag_create": ["farm_id"],
+    "hive_tag_update": ["farm_id", "tag_id"],
+    "hive_tag_delete": ["farm_id", "tag_id"],
+    "hive_schedule_create": ["farm_id"],
+    "hive_schedule_update": ["farm_id", "schedule_id"],
+    "hive_schedule_delete": ["farm_id", "schedule_id"],
+    "hive_ssh_exec": ["rig", "cmd"],
+    "hive_ssh_add_key": ["rig", "key_name"],
+}
+_REQUIRE_PAYLOAD = {"hive_fs_create", "hive_wallet_create", "hive_wallet_update",
+                    "hive_oc_create", "hive_oc_update", "hive_tag_create",
+                    "hive_tag_update", "hive_schedule_create", "hive_schedule_update"}
+
 
 def tool_defs():
     out = []
@@ -75,7 +118,9 @@ def tool_defs():
         if kind == "write":
             props["dry_run"] = {"type": "boolean", "description": "default true; false sends the request"}
             props["confirm"] = {"type": "boolean", "description": "required true for destructive ops"}
-        required = [a for a, d in args.items() if "id" in d or "command" in d or "shell" in d]
+        required = list(_REQUIRED.get(name, ()))
+        if payload_arg and name in _REQUIRE_PAYLOAD:
+            required.append(payload_arg)
         out.append({"name": name, "description": desc,
                     "inputSchema": {"type": "object", "properties": props, "required": required}})
     return out

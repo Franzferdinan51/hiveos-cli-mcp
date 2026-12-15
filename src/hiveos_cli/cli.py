@@ -142,8 +142,10 @@ def dispatch(client, args):
         return client.summary(farm_id=getattr(args, "farm", None))
     if g == "ssh":
         from . import ssh_layer
-        rigs = ssh_layer.load_rigs(getattr(args, "rigs", None))
         sa = getattr(args, "ssh_action", None)
+        if sa not in ("status", "exec", "add-key", "remove-key"):
+            raise HiveError("usage: hive ssh <status|exec|add-key|remove-key> ...")
+        rigs = ssh_layer.load_rigs(getattr(args, "rigs", None))
         if sa == "status":
             return ssh_layer.key_status(client.config, rigs, rig_name=getattr(args, "rig", None))
         if sa == "exec":
@@ -199,6 +201,8 @@ def main(argv=None):
         out = dispatch(HiveClient(load_config(args.config)), args)
     except HiveError as exc:
         print(str(exc), file=sys.stderr); return exc.exit_code
+    except (OSError, ValueError) as exc:
+        print("invalid input: %s" % exc, file=sys.stderr); return 2
     if getattr(args, "human", False) and not getattr(args, "json", False):
         print(_humanize(out))
     else:

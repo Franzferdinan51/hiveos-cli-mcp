@@ -5,7 +5,7 @@ A standalone CLI (`hive`) and MCP server (`hive-mcp`) for managing
 AI agent — full Hive OS API v2 coverage plus an SSH layer for reaching
 rigs directly. Stdlib-first Python: no required third-party dependencies.
 
-> Status: **v0.3.2** — full Hive OS API v2 family coverage (CLI + MCP,
+> Status: **v0.3.3** — full Hive OS API v2 family coverage (CLI + MCP,
 > shared client + shaping layer), the SSH rig layer (config-driven
 > inventory, key status, exec transports, confirm-gated add/remove-key),
 > and a completed security audit pass (credential redaction, sensitive-field
@@ -16,7 +16,7 @@ rigs directly. Stdlib-first Python: no required third-party dependencies.
 ## Quick start
 
 ```sh
-python3 -m pip install git+https://github.com/Franzferdinan51/hiveos-cli-mcp@v0.3.2
+python3 -m pip install git+https://github.com/Franzferdinan51/hiveos-cli-mcp@v0.3.3
 # …or from a checkout: python3 -m pip install -e .
 export HIVE_API_TOKEN=...        # or a 0600 config file, see Configuration
 hive doctor                      # read-only config/auth self-check
